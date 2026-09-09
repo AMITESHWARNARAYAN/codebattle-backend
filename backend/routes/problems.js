@@ -60,10 +60,11 @@ router.get('/', optionalAuth, async (req, res) => {
     if (company) query.companyTags = company;
     if (list) query.lists = list;
     if (search) query.title = { $regex: search, $options: 'i' };
+    if (req.query.isCP === 'true') query.isCP = true;
 
     // Pagination
     const pageNum = parseInt(page) || 1;
-    const pageSize = Math.min(parseInt(lim) || 50, 100);
+    const pageSize = Math.min(parseInt(lim) || 50, 1000);
     const skip = (pageNum - 1) * pageSize;
 
     // Get user's solved problem IDs for status filtering (if logged in)

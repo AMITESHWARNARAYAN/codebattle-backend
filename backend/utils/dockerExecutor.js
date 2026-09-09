@@ -96,8 +96,8 @@ function execInPool(code, language, timeLimit) {
     const memCheck = `; echo -n "${MEM_SEP}"; if [ -f /sys/fs/cgroup/memory.peak ]; then cat /sys/fs/cgroup/memory.peak; else echo -n "0"; fi`;
     const shell = (language === 'java' || language === 'go' || language === 'rust') ? 'sh' : 'bash';
 
+    const memPart = `echo -n "${MEM_SEP}"; if [ -f /sys/fs/cgroup/memory.peak ]; then cat /sys/fs/cgroup/memory.peak; elif [ -f /sys/fs/cgroup/memory/memory.max_usage_in_bytes ]; then cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes; elif [ -f /sys/fs/cgroup/memory.max_usage_in_bytes ]; then cat /sys/fs/cgroup/memory.max_usage_in_bytes; else echo -n "0"; fi`;
     let cmd;
-    const memPart = `echo -n "${MEM_SEP}"; if [ -f /sys/fs/cgroup/memory.peak ]; then cat /sys/fs/cgroup/memory.peak; else echo -n "0"; fi`;
     switch (language) {
       case 'cpp':
         cmd = `cat > /tmp/${id}.cpp && g++ -O0 -std=c++17 -o /tmp/${id} /tmp/${id}.cpp && { timeout ${timeLimit} /tmp/${id}; _X=$?; } || _X=$?; ${memPart}; rm -f /tmp/${id}.cpp /tmp/${id}; exit $_X`;

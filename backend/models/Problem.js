@@ -57,6 +57,11 @@ const problemSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  isCP: {
+    type: Boolean,
+    default: false,
+    index: true
+  },
   testCasesUrl: {
     type: String,
     default: ''

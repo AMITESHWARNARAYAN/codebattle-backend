@@ -20,7 +20,7 @@ router.get('/leaderboard', optionalAuth, async (req, res) => {
 
     const users = await User.find()
       .select('username rating highestRating contestRating contestHighestRating wins losses draws totalMatches')
-      .sort({ rating: -1 })
+      .sort({ rating: -1, wins: -1, totalMatches: -1, _id: 1 })
       .limit(limit);
 
     const leaderboard = users.map((user, index) => ({
@@ -204,10 +204,59 @@ router.get('/:username', optionalAuth, async (req, res) => {
       }
     }
 
+    // Platform-wide user metrics and accurate rankings
+    const totalUsers = await User.countDocuments({});
+
+    // 1. Battle Rating Global Rank (Ranked by rating DESC, wins DESC, totalMatches DESC, _id ASC)
+    const higherBattleCount = await User.countDocuments({
+      $or: [
+        { rating: { $gt: user.rating || 0 } },
+        { rating: user.rating || 0, wins: { $gt: user.wins || 0 } },
+        { rating: user.rating || 0, wins: user.wins || 0, totalMatches: { $gt: user.totalMatches || 0 } },
+        { rating: user.rating || 0, wins: user.wins || 0, totalMatches: user.totalMatches || 0, _id: { $lt: user._id } }
+      ]
+    });
+    const globalRank = higherBattleCount + 1;
+    const isBattleRanked = (user.totalMatches > 0 || (user.rating || 0) > 0);
+
+    // 2. Contest Rating Global Rank (Ranked by contestRating DESC among participants)
+    let globalContestRank = null;
+    let totalContestUsers = 0;
+    if (user.contestsParticipated > 0) {
+      totalContestUsers = await User.countDocuments({ contestsParticipated: { $gt: 0 } });
+      const higherContestCount = await User.countDocuments({
+        contestsParticipated: { $gt: 0 },
+        $or: [
+          { contestRating: { $gt: user.contestRating || 0 } },
+          { contestRating: user.contestRating || 0, contestsParticipated: { $gt: user.contestsParticipated || 0 } },
+          { contestRating: user.contestRating || 0, contestsParticipated: user.contestsParticipated || 0, _id: { $lt: user._id } }
+        ]
+      });
+      globalContestRank = higherContestCount + 1;
+    }
+
+    // 3. Problem Solved Global Rank (Ranked by totalSolved DESC, easySolved DESC, _id ASC)
+    const higherSolvedCount = await User.countDocuments({
+      $or: [
+        { totalSolved: { $gt: user.totalSolved || 0 } },
+        { totalSolved: user.totalSolved || 0, easySolved: { $gt: user.easySolved || 0 } },
+        { totalSolved: user.totalSolved || 0, easySolved: user.easySolved || 0, _id: { $lt: user._id } }
+      ]
+    });
+    const globalSolvedRank = higherSolvedCount + 1;
+    const isSolvedRanked = (user.totalSolved || 0) > 0;
+
     const userData = user.toObject();
     userData.ratingHistory = ratingHistory; // Battle rating history
     userData.contestRatingHistory = contestRatingHistory; // Contest rating history
     userData.hasContestRating = contestRatingHistory.length > 0; // Flag for frontend
+    userData.totalUsers = totalUsers;
+    userData.globalRank = globalRank;
+    userData.isBattleRanked = isBattleRanked;
+    userData.globalContestRank = globalContestRank;
+    userData.totalContestUsers = totalContestUsers;
+    userData.globalSolvedRank = globalSolvedRank;
+    userData.isSolvedRanked = isSolvedRanked;
 
     res.json(userData);
   } catch (error) {
