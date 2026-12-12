@@ -104,8 +104,7 @@ const problemMetadataSchema = new mongoose.Schema({
   timestamps: true
 });
 
-// Index for efficient queries
-problemMetadataSchema.index({ problem: 1 });
+// Index for efficient queries (problem already has unique: true index)
 problemMetadataSchema.index({ 'companies.name': 1 });
 problemMetadataSchema.index({ lists: 1 });
 

@@ -6,6 +6,24 @@ const problemSchema = new mongoose.Schema({
     required: true,
     trim: true
   },
+  slug: {
+    type: String,
+    unique: true,
+    sparse: true,
+    trim: true
+  },
+  acceptanceRate: {
+    type: Number,
+    default: 0
+  },
+  totalSubmissions: {
+    type: Number,
+    default: 0
+  },
+  successfulSubmissions: {
+    type: Number,
+    default: 0
+  },
   description: {
     type: String,
     required: true
@@ -35,6 +53,10 @@ const problemSchema = new mongoose.Schema({
     max: 100
   },
   constraints: {
+    type: String,
+    default: ''
+  },
+  followUp: {
     type: String,
     default: ''
   },

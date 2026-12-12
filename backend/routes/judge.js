@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import rateLimit from 'express-rate-limit';
 import { protect, optionalAuth } from '../middleware/auth.js';
 import { executeCode as executeCodeWithJudge0 } from '../utils/codeExecutor.js';
@@ -9,6 +10,13 @@ import { resolveTestCases } from '../utils/testCaseFetcher.js';
 import { syntaxCheckWithDocker } from '../utils/dockerExecutor.js';
 
 const router = express.Router();
+
+const findProblemByIdOrSlug = (idOrSlug) => {
+  const filter = mongoose.Types.ObjectId.isValid(idOrSlug)
+    ? { _id: idOrSlug }
+    : { slug: idOrSlug };
+  return Problem.findOne(filter);
+};
 
 // ═══ Rate Limiters ═══
 // Strict limiter for unauthenticated public endpoint (prevents DDoS / API quota burn)
@@ -54,12 +62,19 @@ router.post('/submit', optionalAuth, authRunLimiter, async (req, res) => {
       return res.status(400).json({ message: 'Problem ID is required' });
     }
 
+    // Get problem with test cases
+    const problem = await findProblemByIdOrSlug(problemId);
+    if (!problem) {
+      return res.status(404).json({ message: 'Problem not found' });
+    }
+    const resolvedProblemId = problem._id;
+
     // Submission cooldown: reject if user submitted this problem within the last 5 seconds
     if (req.user) {
       const COOLDOWN_MS = 5000;
       const recentSubmission = await Submission.findOne({
         user: req.user._id,
-        problem: problemId,
+        problem: resolvedProblemId,
         submittedAt: { $gt: new Date(Date.now() - COOLDOWN_MS) }
       });
       if (recentSubmission) {
@@ -67,16 +82,10 @@ router.post('/submit', optionalAuth, authRunLimiter, async (req, res) => {
       }
     }
 
-    // Get problem with test cases
-    const problem = await Problem.findById(problemId);
-    if (!problem) {
-      return res.status(404).json({ message: 'Problem not found' });
-    }
-
     const problemData = problem.toObject();
     await resolveTestCases(problemData);
 
-    // Execute code with Judge0 API
+    // Execute code with Judge0 / Docker
     const executionResult = await executeCodeWithJudge0(
       code,
       problemData.testCases,
@@ -97,7 +106,7 @@ router.post('/submit', optionalAuth, authRunLimiter, async (req, res) => {
     if (req.user) {
       const submission = await Submission.create({
         user: req.user._id,
-        problem: problemId,
+        problem: resolvedProblemId,
         code,
         language,
         status: finalStatus,
@@ -109,6 +118,27 @@ router.post('/submit', optionalAuth, authRunLimiter, async (req, res) => {
       });
       submissionId = submission._id;
     }
+
+    // Update problem acceptance stats atomically
+    Problem.findByIdAndUpdate(
+      resolvedProblemId,
+      {
+        $inc: {
+          totalSubmissions: 1,
+          successfulSubmissions: finalStatus === 'Accepted' ? 1 : 0,
+        },
+      },
+      { new: true }
+    )
+      .then((updated) => {
+        if (updated && updated.totalSubmissions > 0) {
+          const rate = Math.round((updated.successfulSubmissions / updated.totalSubmissions) * 100);
+          if (updated.acceptanceRate !== rate) {
+            Problem.updateOne({ _id: resolvedProblemId }, { $set: { acceptanceRate: rate } }).catch(() => {});
+          }
+        }
+      })
+      .catch(() => {});
 
     // Update user solved stats on first Accepted — atomic to prevent race conditions
     if (req.user && finalStatus === 'Accepted') {
@@ -125,10 +155,10 @@ router.post('/submit', optionalAuth, authRunLimiter, async (req, res) => {
         await User.updateOne(
           {
             _id: req.user._id,
-            'solvedProblems.problem': { $ne: problemId }
+            'solvedProblems.problem': { $ne: resolvedProblemId }
           },
           {
-            $addToSet: { solvedProblems: { problem: problemId, solvedAt: new Date() } },
+            $addToSet: { solvedProblems: { problem: resolvedProblemId, solvedAt: new Date() } },
             $inc: { totalSolved: 1, ...difficultyInc }
           }
         );
@@ -144,16 +174,16 @@ router.post('/submit', optionalAuth, authRunLimiter, async (req, res) => {
       try {
         // Use targeted count queries instead of loading all documents into memory.
         // With the compound index on {problem, status}, these are O(log N) lookups.
-        const totalAccepted = await Submission.countDocuments({ problem: problemId, status: 'Accepted' });
+        const totalAccepted = await Submission.countDocuments({ problem: resolvedProblemId, status: 'Accepted' });
         if (totalAccepted > 5) {
           const fasterCount = await Submission.countDocuments({
-            problem: problemId, status: 'Accepted',
+            problem: resolvedProblemId, status: 'Accepted',
             runtime: { $gt: executionResult.executionTime }
           });
           runtimePercentile = Math.round((fasterCount / totalAccepted) * 100);
 
           const lessMemCount = await Submission.countDocuments({
-            problem: problemId, status: 'Accepted',
+            problem: resolvedProblemId, status: 'Accepted',
             memory: { $gt: executionResult.memoryUsed }
           });
           memoryPercentile = Math.round((lessMemCount / totalAccepted) * 100);
@@ -311,7 +341,7 @@ router.post('/run', optionalAuth, authRunLimiter, async (req, res) => {
 
     // If problemId and testCaseIndex provided, use problem's test cases
     if (problemId && testCaseIndex !== undefined) {
-      const problem = await Problem.findById(problemId);
+      const problem = await findProblemByIdOrSlug(problemId);
       if (!problem) {
         return res.status(404).json({ message: 'Problem not found' });
       }
@@ -409,7 +439,7 @@ router.get('/hints/:problemId', optionalAuth, async (req, res) => {
     const { problemId } = req.params;
 
     // Get problem with hints
-    const problem = await Problem.findById(problemId);
+    const problem = await findProblemByIdOrSlug(problemId);
     if (!problem) {
       return res.status(404).json({ message: 'Problem not found' });
     }
@@ -443,7 +473,7 @@ router.post('/run-batch', optionalAuth, authRunLimiter, async (req, res) => {
     if (!language) return res.status(400).json({ message: 'Language required' });
     if (!problemId) return res.status(400).json({ message: 'Problem ID required' });
 
-    const problem = await Problem.findById(problemId);
+    const problem = await findProblemByIdOrSlug(problemId);
     if (!problem) return res.status(404).json({ message: 'Problem not found' });
 
     const problemData = problem.toObject();
@@ -458,6 +488,8 @@ router.post('/run-batch', optionalAuth, authRunLimiter, async (req, res) => {
         input: tc.input || '',
         expectedOutput: tc.expectedOutput || '',
         isHidden: false,
+        isCustom: true,
+        hasExpectedOutput: Boolean(tc.expectedOutput && String(tc.expectedOutput).trim()),
         testCaseIndex: publicCases.length + idx
       }));
       publicCases = [...publicCases, ...parsedCustomCases];
@@ -467,13 +499,41 @@ router.post('/run-batch', optionalAuth, authRunLimiter, async (req, res) => {
 
     const executionResult = await executeCodeWithJudge0(code, publicCases, language, 5, problemData.metaData, { failFast: false });
 
+    // Custom cases without an expectedOutput shouldn't be marked Failed/Wrong Answer
+    let checkedPassed = 0;
+    let checkedTotal = 0;
+    const outputs = (executionResult.outputs || []).map((out, idx) => {
+      const spec = publicCases[idx];
+      if (spec?.isCustom && !spec?.hasExpectedOutput) {
+        return {
+          ...out,
+          isCustom: true,
+          hasExpectedOutput: false,
+          passed: !out.error,
+        };
+      }
+      checkedTotal++;
+      if (out.passed) checkedPassed++;
+      return { ...out, isCustom: !!spec?.isCustom, hasExpectedOutput: true };
+    });
+
+    const finalStatus =
+      executionResult.status === 'Compilation Error' || executionResult.status === 'Runtime Error' || executionResult.status === 'Time Limit Exceeded' || executionResult.status === 'Error'
+        ? executionResult.status
+        : checkedTotal === 0
+          ? 'Executed'
+          : checkedPassed === checkedTotal
+            ? 'Accepted'
+            : 'Wrong Answer';
+
     res.json({
-      status: executionResult.status,
-      testCasesPassed: executionResult.testCasesPassed,
-      totalTestCases: executionResult.totalTestCases,
+      status: finalStatus,
+      testCasesPassed: checkedTotal > 0 ? checkedPassed : executionResult.totalTestCases,
+      totalTestCases: checkedTotal > 0 ? checkedTotal : executionResult.totalTestCases,
+      checkedTotal,
       executionTime: executionResult.executionTime,
       memoryUsed: executionResult.memoryUsed,
-      outputs: executionResult.outputs,
+      outputs,
       errors: executionResult.errors,
       compile_output: executionResult.compile_output
     });
@@ -531,8 +591,8 @@ const syntaxCheckLimiter = rateLimit({
 
 // @route   POST /api/judge/syntax-check
 // @desc    Check code syntax without execution (compile-only)
-// @access  Private
-router.post('/syntax-check', protect, syntaxCheckLimiter, async (req, res) => {
+// @access  Public / Optional Auth (rate-limited)
+router.post('/syntax-check', optionalAuth, syntaxCheckLimiter, async (req, res) => {
   try {
     const { code, language } = req.body;
 

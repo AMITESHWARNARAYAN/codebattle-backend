@@ -1,6 +1,9 @@
 
 import express from 'express';
+import mongoose from 'mongoose';
 import Problem from '../models/Problem.js';
+import ProblemMetadata from '../models/ProblemMetadata.js';
+import Draft from '../models/Draft.js';
 import Submission from '../models/Submission.js';
 import User from '../models/User.js';
 import { optionalAuth, protect } from '../middleware/auth.js';
@@ -9,18 +12,80 @@ import { getRandomProblem } from '../utils/randomProblem.js';
 
 const router = express.Router();
 
+// ─── Tag List Cache (5-minute TTL) ───
+let cachedTags = null;
+let cachedTagsAt = 0;
+const TAGS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const TAG_MAP = {
+  'arrays': 'Array',
+  'array': 'Array',
+  'arrays & hashing': 'Hash Table',
+  'strings': 'String',
+  'string': 'String',
+  'stacks,': 'Stack',
+  'stacks': 'Stack',
+  'stack': 'Stack',
+  'dynamic': 'Dynamic Programming',
+  'dynamic programming': 'Dynamic Programming',
+  'math & geometry': 'Math',
+  'math': 'Math',
+  'two pointers': 'Two Pointers',
+  'binary search': 'Binary Search',
+  'bit manipulation': 'Bit Manipulation'
+};
+
+async function getNormalizedTags() {
+  if (cachedTags && Date.now() - cachedTagsAt < TAGS_CACHE_TTL_MS) {
+    return cachedTags;
+  }
+  const rawTags = await Problem.distinct('tags');
+  const normalizedTagsSet = new Set();
+  rawTags.forEach(t => {
+    if (!t) return;
+    const lower = t.trim().toLowerCase();
+    if (TAG_MAP[lower]) {
+      normalizedTagsSet.add(TAG_MAP[lower]);
+    } else {
+      const words = lower.split(/\s+/);
+      normalizedTagsSet.add(words.map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' '));
+    }
+  });
+  cachedTags = Array.from(normalizedTagsSet).sort();
+  cachedTagsAt = Date.now();
+  return cachedTags;
+}
+
+async function findProblemByIdOrSlug(idOrSlug, populateCategory = false) {
+  const filter = mongoose.Types.ObjectId.isValid(idOrSlug)
+    ? { _id: idOrSlug }
+    : { slug: idOrSlug };
+  const q = Problem.findOne(filter);
+  return populateCategory ? q.populate('category') : q;
+}
+
+async function attachVisibleTestCases(problemData) {
+  if (Array.isArray(problemData.visibleTestCases) && problemData.visibleTestCases.length > 0) {
+    problemData.testCases = problemData.visibleTestCases.filter(tc => !tc.isHidden);
+    return;
+  }
+  await resolveTestCases(problemData);
+  problemData.testCases = (problemData.testCases || []).filter(tc => !tc.isHidden);
+}
+
 // @route   GET /api/problems/:id/next
 // @desc    Get the next problem by creation order
 // @access  Public / Optional Auth
 router.get('/:id/next', optionalAuth, async (req, res) => {
   try {
-    const current = await Problem.findById(req.params.id);
+    const current = await findProblemByIdOrSlug(req.params.id);
     if (!current) return res.status(404).json({ message: 'Problem not found' });
-    const next = await Problem.findOne({ createdAt: { $gt: current.createdAt } }).sort({ createdAt: 1 }).populate('category');
+    const next = await Problem.findOne({ createdAt: { $gt: current.createdAt }, isCP: current.isCP ? true : { $ne: true } })
+      .sort({ createdAt: 1 })
+      .populate('category');
     if (!next) return res.status(404).json({ message: 'No next problem' });
     const nextData = next.toObject();
-    await resolveTestCases(nextData);
-    nextData.testCases = nextData.testCases.filter(tc => !tc.isHidden);
+    await attachVisibleTestCases(nextData);
     res.json(nextData);
   } catch (error) {
     console.error('Get next problem error:', error);
@@ -33,13 +98,14 @@ router.get('/:id/next', optionalAuth, async (req, res) => {
 // @access  Public / Optional Auth
 router.get('/:id/previous', optionalAuth, async (req, res) => {
   try {
-    const current = await Problem.findById(req.params.id);
+    const current = await findProblemByIdOrSlug(req.params.id);
     if (!current) return res.status(404).json({ message: 'Problem not found' });
-    const prev = await Problem.findOne({ createdAt: { $lt: current.createdAt } }).sort({ createdAt: -1 }).populate('category');
+    const prev = await Problem.findOne({ createdAt: { $lt: current.createdAt }, isCP: current.isCP ? true : { $ne: true } })
+      .sort({ createdAt: -1 })
+      .populate('category');
     if (!prev) return res.status(404).json({ message: 'No previous problem' });
     const prevData = prev.toObject();
-    await resolveTestCases(prevData);
-    prevData.testCases = prevData.testCases.filter(tc => !tc.isHidden);
+    await attachVisibleTestCases(prevData);
     res.json(prevData);
   } catch (error) {
     console.error('Get previous problem error:', error);
@@ -53,7 +119,7 @@ router.get('/:id/previous', optionalAuth, async (req, res) => {
 router.get('/', optionalAuth, async (req, res) => {
   try {
     const { difficulty, tag, search, company, list, status, sort, page, limit: lim } = req.query;
-    
+
     let query = {};
     if (difficulty) query.difficulty = difficulty;
     if (tag) query.tags = tag;
@@ -61,15 +127,23 @@ router.get('/', optionalAuth, async (req, res) => {
     if (list) query.lists = list;
     if (search) query.title = { $regex: search, $options: 'i' };
     if (req.query.isCP === 'true') query.isCP = true;
+    else if (req.query.isCP === 'false') query.isCP = { $ne: true };
 
     // Pagination
-    const pageNum = parseInt(page) || 1;
+    const pageNum = Math.max(1, parseInt(page) || 1);
     const pageSize = Math.min(parseInt(lim) || 50, 1000);
     const skip = (pageNum - 1) * pageSize;
 
-    // Get user's solved problem IDs for status filtering (if logged in)
-    const user = req.user ? await User.findById(req.user._id).select('solvedProblems') : null;
-    const solvedIds = new Set((user?.solvedProblems || []).map(sp => sp.problem?.toString()));
+    // Get user's solved problem IDs BEFORE querying so status pagination & total are exact
+    const user = req.user ? await User.findById(req.user._id).select('solvedProblems').lean() : null;
+    const solvedObjectIds = (user?.solvedProblems || []).map(sp => sp.problem).filter(Boolean);
+    const solvedIds = new Set(solvedObjectIds.map(id => id.toString()));
+
+    if (status === 'solved') {
+      query._id = { $in: solvedObjectIds };
+    } else if (status === 'unsolved' && solvedObjectIds.length > 0) {
+      query._id = { $nin: solvedObjectIds };
+    }
 
     // Sorting
     let sortObj = { createdAt: -1 };
@@ -77,64 +151,25 @@ router.get('/', optionalAuth, async (req, res) => {
     else if (sort === 'acceptance') sortObj = { acceptanceRate: -1, createdAt: -1 };
     else if (sort === 'frequency') sortObj = { frequency: -1, createdAt: -1 };
 
-    const total = await Problem.countDocuments(query);
-    let problems = await Problem.find(query)
-      .select('-testCases -functionSignature -hints')
-      .sort(sortObj)
-      .skip(skip)
-      .limit(pageSize)
-      .lean();
+    const [total, rawProblems, allTags] = await Promise.all([
+      Problem.countDocuments(query),
+      Problem.find(query)
+        .select('-testCases -visibleTestCases -functionSignature -hints')
+        .sort(sortObj)
+        .skip(skip)
+        .limit(pageSize)
+        .lean(),
+      getNormalizedTags(),
+    ]);
 
-    // Attach solved status
-    problems = problems.map(p => ({
+    const problems = rawProblems.map(p => ({
       ...p,
       solved: solvedIds.has(p._id.toString()),
     }));
 
-    // Filter by solved status AFTER fetching (since it's computed)
-    if (status === 'solved') problems = problems.filter(p => p.solved);
-    else if (status === 'unsolved') problems = problems.filter(p => !p.solved);
-
-    // Get all unique tags across ALL problems (for topic filter sidebar)
-    const rawTags = await Problem.distinct('tags');
-
-    // Normalize and deduplicate tags to prevent duplicate topics under any circumstance
-    const normalizedTagsSet = new Set();
-    const tagMap = {
-      'arrays': 'Array',
-      'array': 'Array',
-      'arrays & hashing': 'Hash Table',
-      'strings': 'String',
-      'string': 'String',
-      'stacks,': 'Stack',
-      'stacks': 'Stack',
-      'stack': 'Stack',
-      'dynamic': 'Dynamic Programming',
-      'dynamic programming': 'Dynamic Programming',
-      'math & geometry': 'Math',
-      'math': 'Math',
-      'two pointers': 'Two Pointers',
-      'binary search': 'Binary Search',
-      'bit manipulation': 'Bit Manipulation'
-    };
-
-    rawTags.forEach(t => {
-      if (!t) return;
-      const lower = t.trim().toLowerCase();
-      if (tagMap[lower]) {
-        normalizedTagsSet.add(tagMap[lower]);
-      } else {
-        const words = lower.split(/\s+/);
-        const capitalized = words.map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
-        normalizedTagsSet.add(capitalized);
-      }
-    });
-
-    const allTags = Array.from(normalizedTagsSet).sort();
-
     res.json({
       problems,
-      pagination: { page: pageNum, limit: pageSize, total, totalPages: Math.ceil(total / pageSize) },
+      pagination: { page: pageNum, limit: pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) },
       allTags,
     });
   } catch (error) {
@@ -150,7 +185,7 @@ router.get('/', optionalAuth, async (req, res) => {
 router.get('/random', optionalAuth, async (req, res) => {
   try {
     const { difficulty } = req.query;
-    
+
     let query = {};
     if (difficulty) {
       query.difficulty = difficulty;
@@ -162,10 +197,9 @@ router.get('/random', optionalAuth, async (req, res) => {
       return res.status(404).json({ message: 'No problems found' });
     }
 
-    // Return problem without hidden test cases
+    // Return problem without hidden test cases (fast path via visibleTestCases)
     const problemData = problem.toObject();
-    await resolveTestCases(problemData);
-    problemData.testCases = problemData.testCases.filter(tc => !tc.isHidden);
+    await attachVisibleTestCases(problemData);
 
     res.json(problemData);
   } catch (error) {
@@ -174,43 +208,97 @@ router.get('/random', optionalAuth, async (req, res) => {
   }
 });
 
+// @route   GET /api/problems/:id/editor-data
+// @desc    Single-roundtrip bootstrap for LeetCode editor (problem + metadata + draft + hints)
+// @access  Public / Optional Auth
+router.get('/:id/editor-data', optionalAuth, async (req, res) => {
+  try {
+    const problem = await findProblemByIdOrSlug(req.params.id, true);
+    if (!problem) {
+      return res.status(404).json({ message: 'Problem not found' });
+    }
+
+    const problemId = problem._id;
+    const problemData = problem.toObject();
+
+    const [_, metadata, draft, userDoc, totalSubmissions, totalSolved, acceptedSubmission] = await Promise.all([
+      attachVisibleTestCases(problemData),
+      ProblemMetadata.findOne({ problem: problemId })
+        .populate('similarProblems', 'title slug difficulty')
+        .lean(),
+      req.user ? Draft.findOne({ user: req.user._id, problem: problemId }).lean() : Promise.resolve(null),
+      req.user ? User.findById(req.user._id).select('bookmarkedProblems').lean() : Promise.resolve(null),
+      Submission.countDocuments({ problem: problemId }),
+      Submission.countDocuments({ problem: problemId, status: 'Accepted' }),
+      req.user
+        ? Submission.findOne({ user: req.user._id, problem: problemId, status: 'Accepted' }).select('_id').lean()
+        : Promise.resolve(null),
+    ]);
+
+    problemData.solved = !!acceptedSubmission;
+    problemData.totalSubmissions = totalSubmissions;
+    problemData.totalSolved = totalSolved;
+    if (totalSubmissions > 0) {
+      problemData.acceptanceRate = Math.round((totalSolved / totalSubmissions) * 100);
+    }
+
+    const userIdStr = req.user?._id?.toString();
+    const userPreferences = {
+      liked: userIdStr ? (metadata?.likedBy || []).some(id => id.toString() === userIdStr) : false,
+      disliked: userIdStr ? (metadata?.dislikedBy || []).some(id => id.toString() === userIdStr) : false,
+      bookmarked: userDoc?.bookmarkedProblems?.some(id => id.toString() === problemId.toString()) || false,
+      likes: metadata?.likedBy?.length || 0,
+      dislikes: metadata?.dislikedBy?.length || 0,
+    };
+
+    const hints = (problem.hints || []).map((hint, idx) => ({
+      id: idx + 1,
+      title: hint.title || `Hint ${idx + 1}`,
+      content: hint.content || hint,
+    }));
+
+    res.json({
+      problem: problemData,
+      draft: draft || null,
+      userPreferences,
+      hints,
+      similarProblems: metadata?.similarProblems || [],
+    });
+  } catch (error) {
+    console.error('Get editor data error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
 // @route   GET /api/problems/:id
-// @desc    Get problem by ID
+// @desc    Get problem by ID or slug
 // @access  Public / Optional Auth
 router.get('/:id', optionalAuth, async (req, res) => {
   try {
-    const problem = await Problem.findById(req.params.id).populate('category');
+    const problem = await findProblemByIdOrSlug(req.params.id, true);
 
     if (!problem) {
       return res.status(404).json({ message: 'Problem not found' });
     }
 
-    // Return problem with only visible (non-hidden) test cases
+    const problemId = problem._id;
     const problemData = problem.toObject();
-    await resolveTestCases(problemData);
-    problemData.testCases = problemData.testCases.filter(tc => !tc.isHidden);
 
-    // Check if user has solved this problem (if logged in)
-    const acceptedSubmission = req.user ? await Submission.findOne({
-      userId: req.user._id,
-      problemId: req.params.id,
-      status: 'Accepted'
-    }) : null;
+    const [_, acceptedSubmission, totalSubmissions, totalSolved] = await Promise.all([
+      attachVisibleTestCases(problemData),
+      req.user
+        ? Submission.findOne({ user: req.user._id, problem: problemId, status: 'Accepted' }).select('_id').lean()
+        : Promise.resolve(null),
+      Submission.countDocuments({ problem: problemId }),
+      Submission.countDocuments({ problem: problemId, status: 'Accepted' }),
+    ]);
 
     problemData.solved = !!acceptedSubmission;
-
-    // Get real statistics
-    const totalSubmissions = await Submission.countDocuments({
-      problemId: req.params.id
-    });
-
-    const totalSolved = await Submission.countDocuments({
-      problemId: req.params.id,
-      status: 'Accepted'
-    });
-
     problemData.totalSubmissions = totalSubmissions;
     problemData.totalSolved = totalSolved;
+    if (totalSubmissions > 0) {
+      problemData.acceptanceRate = Math.round((totalSolved / totalSubmissions) * 100);
+    }
 
     res.json(problemData);
   } catch (error) {

@@ -468,7 +468,21 @@ function wrapCpp(userCode, testCases, metaData) {
   let fnName = 'solve', retType = 'int', params = [];
   if (metaData && metaData.name) {
     fnName = metaData.name;
-    const typeMap = { 'integer': 'int', 'integer[]': 'vector<int>', 'integer[][]': 'vector<vector<int>>', 'string': 'string', 'string[]': 'vector<string>', 'boolean': 'bool', 'list': 'ListNode*', 'tree': 'TreeNode*', 'void': 'void' };
+    const typeMap = {
+      'integer': 'int',
+      'integer[]': 'vector<int>',
+      'integer[][]': 'vector<vector<int>>',
+      'double': 'double',
+      'double[]': 'vector<double>',
+      'string': 'string',
+      'string[]': 'vector<string>',
+      'string[][]': 'vector<vector<string>>',
+      'boolean': 'bool',
+      'boolean[]': 'vector<bool>',
+      'list': 'ListNode*',
+      'tree': 'TreeNode*',
+      'void': 'void'
+    };
     retType = typeMap[metaData.return?.type] || 'int';
     params = metaData.params.map(p => `${typeMap[p.type] || 'int'} ${p.name}`);
   } else {
@@ -522,6 +536,7 @@ function wrapCpp(userCode, testCases, metaData) {
       const printVal = isChar ? `"'\\"" << ${varName}[_i][_j] << "'\\""` : (isStr ? `"\\\"" << ${varName}[_i][_j] << "\\\""` : `${varName}[_i][_j]`);
       return `cout << "["; for(int _i=0;_i<${varName}.size();_i++){if(_i>0)cout<<",";cout<<"[";for(int _j=0;_j<${varName}[_i].size();_j++){if(_j>0)cout<<",";cout<<${printVal};}cout<<"]";}cout<<"]"<<endl;`;
     }
+    if (type === 'vector<bool>') return `cout << "["; for(int _i=0;_i<${varName}.size();_i++){if(_i>0)cout<<",";cout<<(${varName}[_i]?"true":"false");}cout<<"]"<<endl;`;
     if (type === 'vector<int>' || type === 'vector<char>' || type === 'vector<double>' || type === 'vector<long long>') {
       const isChar = type.includes('char');
       const printVal = isChar ? `"'\\"" << ${varName}[_i] << "'\\""` : `${varName}[_i]`;
@@ -767,7 +782,21 @@ function wrapJava(userCode, testCases, metaData) {
   let paramTypes = [];
   if (metaData && metaData.name) {
     methodName = metaData.name;
-    const typeMap = { 'integer': 'int', 'integer[]': 'int[]', 'integer[][]': 'int[][]', 'string': 'String', 'string[]': 'String[]', 'boolean': 'boolean', 'list': 'ListNode', 'tree': 'TreeNode', 'void': 'void' };
+    const typeMap = {
+      'integer': 'int',
+      'integer[]': 'int[]',
+      'integer[][]': 'int[][]',
+      'double': 'double',
+      'double[]': 'double[]',
+      'string': 'String',
+      'string[]': 'String[]',
+      'string[][]': 'String[][]',
+      'boolean': 'boolean',
+      'boolean[]': 'boolean[]',
+      'list': 'ListNode',
+      'tree': 'TreeNode',
+      'void': 'void'
+    };
     retType = typeMap[metaData.return?.type] || 'int';
     paramTypes = (metaData.params || []).map(p => typeMap[p.type] || 'int');
   } else {
@@ -796,7 +825,7 @@ function wrapJava(userCode, testCases, metaData) {
     if (v === null) return 'null';
     if (type === 'String') return `"${v}"`;
     if (type === 'boolean') return String(v);
-    if (type === 'int[]' || type === 'double[]' || type === 'long[]') {
+    if (type === 'int[]' || type === 'double[]' || type === 'long[]' || type === 'boolean[]') {
       const baseType = type.replace('[]', '');
       return `new ${baseType}[]{${v.join(',')}}`;
     }
@@ -977,7 +1006,19 @@ function wrapGo(userCode, testCases, metaData) {
   let fnName = 'solve', retType = 'int', params = [];
   if (metaData && metaData.name) {
     fnName = metaData.name;
-    const typeMap = { 'integer': 'int', 'integer[]': '[]int', 'integer[][]': '[][]int', 'string': 'string', 'string[]': '[]string', 'boolean': 'bool', 'void': 'void' };
+    const typeMap = {
+      'integer': 'int',
+      'integer[]': '[]int',
+      'integer[][]': '[][]int',
+      'double': 'float64',
+      'double[]': '[]float64',
+      'string': 'string',
+      'string[]': '[]string',
+      'string[][]': '[][]string',
+      'boolean': 'bool',
+      'boolean[]': '[]bool',
+      'void': 'void'
+    };
     retType = typeMap[metaData.return?.type] || 'int';
     params = metaData.params.map(p => `${typeMap[p.type] || 'int'}`);
   } else {
@@ -1078,7 +1119,19 @@ function wrapRust(userCode, testCases, metaData) {
   let fnName = 'solve', retType = 'i32', params = [];
   if (metaData && metaData.name) {
     fnName = metaData.name;
-    const typeMap = { 'integer': 'i32', 'integer[]': 'Vec<i32>', 'integer[][]': 'Vec<Vec<i32>>', 'string': 'String', 'string[]': 'Vec<String>', 'boolean': 'bool', 'void': '()' };
+    const typeMap = {
+      'integer': 'i32',
+      'integer[]': 'Vec<i32>',
+      'integer[][]': 'Vec<Vec<i32>>',
+      'double': 'f64',
+      'double[]': 'Vec<f64>',
+      'string': 'String',
+      'string[]': 'Vec<String>',
+      'string[][]': 'Vec<Vec<String>>',
+      'boolean': 'bool',
+      'boolean[]': 'Vec<bool>',
+      'void': '()'
+    };
     retType = typeMap[metaData.return?.type] || 'i32';
     params = metaData.params.map(p => `${typeMap[p.type] || 'i32'}`);
   } else {
@@ -1589,13 +1642,7 @@ export async function executeCodeWithDocker(code, testCases, language = 'cpp', t
     return { ...results, status: 'Error', errors: ['Docker not available. Will auto-retry in 30 seconds.'] };
   }
 
-  // ── Concurrency gate — prevent server overload ──
-  if (executionSemaphore.pending > 10) {
-    return { ...results, status: 'Error', errors: ['Server is busy. Please try again in a few seconds.'] };
-  }
-  await executionSemaphore.acquire();
-
-  // Check if image exists (pull if not)
+  // Validate image and sanitize code BEFORE acquiring semaphore so early returns never leak slots
   const image = DOCKER_IMAGES[language];
   if (!image) {
     return { ...results, status: 'Error', errors: [`Unsupported language: ${language}`] };
@@ -1611,6 +1658,12 @@ export async function executeCodeWithDocker(code, testCases, language = 'cpp', t
       errors: [`Security violation: ${sanitizeResult.reason}`]
     };
   }
+
+  // ── Concurrency gate — prevent server overload ──
+  if (executionSemaphore.pending > 10) {
+    return { ...results, status: 'Error', errors: ['Server is busy. Please try again in a few seconds.'] };
+  }
+  await executionSemaphore.acquire();
 
   // Wrap user code with all test cases
   const wrappedCode = wrapAllTestCases(code, testCases, language, metaData);
@@ -1704,7 +1757,7 @@ function parseSyntaxErrors(output, language, lineOffset, userLineCount) {
     let match;
 
     if (language === 'cpp') {
-      match = line.match(/\/tmp\/s\.cpp:(\d+):(\d+):\s*(error|warning):\s*(.*)/);
+      match = line.match(/\/tmp\/[a-zA-Z0-9_.-]+\.cpp:(\d+):(\d+):\s*(error|warning):\s*(.*)/);
       if (match) {
         const adjusted = parseInt(match[1]) - lineOffset;
         if (adjusted >= 1 && adjusted <= userLineCount) {
@@ -1712,7 +1765,7 @@ function parseSyntaxErrors(output, language, lineOffset, userLineCount) {
         }
       }
     } else if (language === 'java') {
-      match = line.match(/\/tmp\/Main\.java:(\d+):\s*error:\s*(.*)/);
+      match = line.match(/\/tmp\/(?:[a-zA-Z0-9_.-]+\/)?Main\.java:(\d+):\s*error:\s*(.*)/);
       if (match) {
         const adjusted = parseInt(match[1]) - lineOffset;
         if (adjusted >= 1 && adjusted <= userLineCount) {
@@ -1720,7 +1773,7 @@ function parseSyntaxErrors(output, language, lineOffset, userLineCount) {
         }
       }
     } else if (language === 'python') {
-      match = line.match(/File "\/tmp\/s\.py", line (\d+)/);
+      match = line.match(/File "\/tmp\/[a-zA-Z0-9_.-]+\.py", line (\d+)/);
       if (match) {
         const adjusted = parseInt(match[1]) - lineOffset;
         let message = 'Syntax Error';
@@ -1733,7 +1786,7 @@ function parseSyntaxErrors(output, language, lineOffset, userLineCount) {
         }
       }
     } else if (language === 'javascript') {
-      match = line.match(/\/tmp\/s\.js:(\d+)/);
+      match = line.match(/\/tmp\/[a-zA-Z0-9_.-]+\.js:(\d+)/);
       if (match) {
         const adjusted = parseInt(match[1]) - lineOffset;
         if (adjusted >= 1 && adjusted <= userLineCount) {
@@ -1754,8 +1807,8 @@ function parseSyntaxErrors(output, language, lineOffset, userLineCount) {
 }
 
 export async function syntaxCheckWithDocker(code, language) {
-  // Skip if Docker is known to be unavailable
-  if (isDockerAvailable === false) return { valid: true };
+  // Skip if Docker execution is disabled or Docker is known to be unavailable
+  if (process.env.USE_DOCKER !== 'true' || isDockerAvailable === false) return { valid: true };
 
   const image = DOCKER_IMAGES[language];
   if (!image) return { valid: true };
@@ -1767,43 +1820,48 @@ export async function syntaxCheckWithDocker(code, language) {
   }
 
   const { wrappedCode, lineOffset, userLineCount } = buildSyntaxCheckCode(code, language);
+  const id = `syn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-  // Compile-only commands — no execution, very fast
+  // Compile-only commands — use unique paths so pooled execs never collide
   let cmd, shell;
   switch (language) {
     case 'cpp':
-      cmd = 'cat > /tmp/s.cpp && g++ -fsyntax-only -std=c++17 /tmp/s.cpp';
+      cmd = `cat > /tmp/${id}.cpp && g++ -fsyntax-only -std=c++17 /tmp/${id}.cpp; _X=$?; rm -f /tmp/${id}.cpp; exit $_X`;
       shell = 'bash';
       break;
     case 'java':
-      cmd = 'cat > /tmp/Main.java && javac /tmp/Main.java';
+      cmd = `mkdir -p /tmp/${id} && cat > /tmp/${id}/Main.java && javac -d /tmp/${id} /tmp/${id}/Main.java; _X=$?; rm -rf /tmp/${id}; exit $_X`;
       shell = 'sh';
       break;
     case 'python':
-      cmd = 'cat > /tmp/s.py && python3 -m py_compile /tmp/s.py';
+      cmd = `cat > /tmp/${id}.py && python3 -m py_compile /tmp/${id}.py; _X=$?; rm -f /tmp/${id}.py; exit $_X`;
       shell = 'bash';
       break;
     case 'javascript':
-      cmd = 'cat > /tmp/s.js && node --check /tmp/s.js';
+      cmd = `cat > /tmp/${id}.js && node --check /tmp/${id}.js; _X=$?; rm -f /tmp/${id}.js; exit $_X`;
       shell = 'bash';
       break;
     default:
       return { valid: true };
   }
 
-  const args = [
-    'run', '--rm', '-i',
-    '--network', 'none',
-    '--memory=128m',
-    '--pids-limit=32',
-    '--cpus=0.5',
-    '--read-only',
-    '--tmpfs', '/tmp:size=10m,rw,exec',
-    '--cap-drop=ALL',
-    '--security-opt=no-new-privileges',
-    image,
-    shell, '-c', cmd
-  ];
+  // Prefer warm pool container via docker exec for near-instant feedback
+  const pool = poolInitialized ? containerPool.get(language) : null;
+  const args = (pool && pool.status === 'ready')
+    ? ['exec', '-i', pool.name, shell, '-c', cmd]
+    : [
+        'run', '--rm', '-i',
+        '--network', 'none',
+        '--memory=128m',
+        '--pids-limit=32',
+        '--cpus=0.5',
+        '--read-only',
+        '--tmpfs', '/tmp:size=10m,rw,exec',
+        '--cap-drop=ALL',
+        '--security-opt=no-new-privileges',
+        image,
+        shell, '-c', cmd
+      ];
 
   return new Promise((resolve) => {
     let stdout = '', stderr = '';
@@ -1825,6 +1883,12 @@ export async function syntaxCheckWithDocker(code, language) {
         resolve({ valid: true });
       } else {
         const output = (stdout + '\n' + stderr).trim();
+        // If Docker daemon isn't running, don't surface infra errors as user syntax errors
+        if (/dockerDesktopLinuxEngine|Cannot connect to the Docker daemon|is the docker daemon running|error during connect/i.test(output)) {
+          isDockerAvailable = false;
+          dockerLastChecked = Date.now();
+          return resolve({ valid: true });
+        }
         const errors = parseSyntaxErrors(output, language, lineOffset, userLineCount);
         resolve({
           valid: false,
