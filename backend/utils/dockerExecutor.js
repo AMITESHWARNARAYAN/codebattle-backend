@@ -300,6 +300,10 @@ void printTree(TreeNode* root) {
 }
 `,
   python: `
+from typing import List, Optional, Dict, Set, Tuple, Any
+import collections, math, heapq, bisect, functools, itertools
+from collections import deque, defaultdict, Counter
+
 class ListNode:
     def __init__(self, val=0, next=None):
         self.val = val
