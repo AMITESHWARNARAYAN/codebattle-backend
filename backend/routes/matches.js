@@ -427,7 +427,8 @@ router.post('/:matchId/submit', protect, async (req, res) => {
       code,
       problemData.testCases,
       language,
-      problemData.timeLimit / 1000 // Convert ms to seconds
+      problemData.timeLimit / 1000, // Convert ms to seconds
+      problemData.metaData
     );
     
     // Analyze complexity

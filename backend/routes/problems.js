@@ -125,7 +125,10 @@ router.get('/', optionalAuth, async (req, res) => {
     if (tag) query.tags = tag;
     if (company) query.companyTags = company;
     if (list) query.lists = list;
-    if (search) query.title = { $regex: search, $options: 'i' };
+    if (search) {
+      const escapedSearch = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (escapedSearch) query.title = { $regex: escapedSearch, $options: 'i' };
+    }
     if (req.query.isCP === 'true') query.isCP = true;
     else if (req.query.isCP === 'false') query.isCP = { $ne: true };
 

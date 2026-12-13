@@ -7,10 +7,10 @@
   "scripts": {
     "dev": "nodemon server.js",
     "start": "node server.js",
+    "test": "node --test tests/*.test.js",
     "build": "echo 'Backend build complete'",
     "seed:admin": "node seeds/admin.js",
-    "seed:problems": "node seeds/problems.js",
-    "seed:resources": "node seeds/resources.js"
+    "seed:problems": "node seeds/problems.js"
   },
   "keywords": [],
   "author": "",

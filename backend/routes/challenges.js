@@ -1,7 +1,10 @@
 import express from 'express';
 import AdminChallenge from '../models/AdminChallenge.js';
+import Problem from '../models/Problem.js';
 import Submission from '../models/Submission.js';
 import { protect, optionalAuth } from '../middleware/auth.js';
+import { executeCode as executeCodeWithJudge0 } from '../utils/codeExecutor.js';
+import { resolveTestCases } from '../utils/testCaseFetcher.js';
 
 const router = express.Router();
 
@@ -210,12 +213,18 @@ router.post('/:id/start', protect, async (req, res) => {
 });
 
 // @route   POST /api/challenges/:id/submit
-// @desc    Submit solution for a challenge
+// @desc    Submit solution for a challenge (verified server-side)
 // @access  Private
 router.post('/:id/submit', protect, async (req, res) => {
   try {
-    const { code, language, runtime, memory, testCasesPassed, totalTestCases, status } = req.body;
-    
+    const { code, language } = req.body;
+    if (!code || !code.trim() || code.trim().length < 5) {
+      return res.status(400).json({ message: 'Code is required and cannot be trivial' });
+    }
+    if (!language) {
+      return res.status(400).json({ message: 'Language is required' });
+    }
+
     const challenge = await AdminChallenge.findById(req.params.id);
 
     if (!challenge) {
@@ -231,7 +240,32 @@ router.post('/:id/submit', protect, async (req, res) => {
       return res.status(400).json({ message: 'You have not started this challenge' });
     }
 
-    // Calculate score (100 points max, based on test cases passed)
+    const problem = await Problem.findById(challenge.problem);
+    if (!problem) {
+      return res.status(404).json({ message: 'Challenge problem not found' });
+    }
+
+    const problemData = problem.toObject();
+    await resolveTestCases(problemData);
+
+    const executionResult = await executeCodeWithJudge0(
+      code,
+      problemData.testCases,
+      language,
+      (problemData.timeLimit || 2000) / 1000,
+      problemData.metaData
+    );
+
+    const testCasesPassed = executionResult.testCasesPassed || 0;
+    const totalTestCases = executionResult.totalTestCases || 0;
+    const runtime = executionResult.executionTime || 0;
+    const memory = executionResult.memoryUsed || 0;
+    const status =
+      totalTestCases > 0 && testCasesPassed === totalTestCases
+        ? 'Accepted'
+        : executionResult.status;
+
+    // Calculate score (100 points max, based on verified test cases passed)
     const score = totalTestCases > 0 ? Math.round((testCasesPassed / totalTestCases) * 100) : 0;
 
     // Update participant
@@ -265,13 +299,16 @@ router.post('/:id/submit', protect, async (req, res) => {
       runtime,
       memory,
       testCasesPassed,
-      totalTestCases
+      totalTestCases,
+      errorMessage: (executionResult.errors || []).join('\n') || ''
     });
 
     res.json({
       message: status === 'Accepted' ? 'Challenge completed!' : 'Submission recorded',
       score,
-      status: challenge.participants[participantIndex].status
+      verdict: status,
+      status: challenge.participants[participantIndex].status,
+      executionResult
     });
   } catch (error) {
     console.error('Submit challenge error:', error);

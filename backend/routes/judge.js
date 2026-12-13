@@ -167,48 +167,24 @@ router.post('/submit', optionalAuth, authRunLimiter, async (req, res) => {
       }
     }
 
-    // Calculate percentile for Accepted submissions
+    // Calculate percentile for Accepted submissions using real DB distributions
     let runtimePercentile = null;
     let memoryPercentile = null;
     if (finalStatus === 'Accepted') {
       try {
-        // Use targeted count queries instead of loading all documents into memory.
-        // With the compound index on {problem, status}, these are O(log N) lookups.
-        const totalAccepted = await Submission.countDocuments({ problem: resolvedProblemId, status: 'Accepted' });
-        if (totalAccepted > 5) {
-          const fasterCount = await Submission.countDocuments({
-            problem: resolvedProblemId, status: 'Accepted',
-            runtime: { $gt: executionResult.executionTime }
-          });
-          runtimePercentile = Math.round((fasterCount / totalAccepted) * 100);
+        // Prefer same-language cohort when >= 5 accepted submissions exist; fall back to overall problem cohort
+        const langFilter = { problem: resolvedProblemId, status: 'Accepted', language };
+        const langAccepted = await Submission.countDocuments(langFilter);
+        const cohortFilter = langAccepted >= 5 ? langFilter : { problem: resolvedProblemId, status: 'Accepted' };
+        const cohortTotal = langAccepted >= 5 ? langAccepted : await Submission.countDocuments(cohortFilter);
 
-          const lessMemCount = await Submission.countDocuments({
-            problem: resolvedProblemId, status: 'Accepted',
-            memory: { $gt: executionResult.memoryUsed }
-          });
-          memoryPercentile = Math.round((lessMemCount / totalAccepted) * 100);
-        } else {
-          // Dynamic normal distribution simulation for realistic first-user feedback
-          const getRealisticRuntimePercentile = (time, lang) => {
-            let mean = 80, std = 35;
-            if (lang === 'cpp') { mean = 6; std = 3; }
-            else if (lang === 'java') { mean = 15; std = 8; }
-            else if (lang === 'python') { mean = 45; std = 18; }
-            const z = (mean - time) / std;
-            const p = 1 / (1 + Math.exp(-0.07056 * Math.pow(z, 3) - 1.5976 * z));
-            return Math.min(99, Math.max(7, Math.round(p * 100)));
-          };
-          const getRealisticMemoryPercentile = (mem, lang) => {
-            let mean = 32, std = 8;
-            if (lang === 'cpp') { mean = 12; std = 4; }
-            else if (lang === 'java') { mean = 45; std = 12; }
-            else if (lang === 'python') { mean = 25; std = 6; }
-            const z = (mean - mem) / std;
-            const p = 1 / (1 + Math.exp(-0.07056 * Math.pow(z, 3) - 1.5976 * z));
-            return Math.min(99, Math.max(9, Math.round(p * 100)));
-          };
-          runtimePercentile = getRealisticRuntimePercentile(executionResult.executionTime, language);
-          memoryPercentile = getRealisticMemoryPercentile(executionResult.memoryUsed, language);
+        if (cohortTotal >= 5) {
+          const [slowerCount, higherMemCount] = await Promise.all([
+            Submission.countDocuments({ ...cohortFilter, runtime: { $gt: executionResult.executionTime } }),
+            Submission.countDocuments({ ...cohortFilter, memory: { $gt: executionResult.memoryUsed } }),
+          ]);
+          runtimePercentile = Math.min(99, Math.max(1, Math.round((slowerCount / cohortTotal) * 100)));
+          memoryPercentile = Math.min(99, Math.max(1, Math.round((higherMemCount / cohortTotal) * 100)));
         }
       } catch (pErr) { console.error('Percentile calc error:', pErr); }
     }

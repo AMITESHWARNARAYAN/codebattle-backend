@@ -1,9 +1,19 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { generateProblemExplanation, generateSolutionApproach, generateDetailedSolution } from '../utils/geminiExplainer.js';
 import Problem from '../models/Problem.js';
 import { protect } from '../middleware/auth.js';
 
 const router = express.Router();
+
+const aiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test',
+  message: { message: 'Too many AI explanation requests. Please wait a minute.' }
+});
 
 // Get saved explanation/editorial for a problem
 router.get('/:problemId', protect, async (req, res) => {
@@ -37,7 +47,7 @@ router.get('/:problemId', protect, async (req, res) => {
 });
 
 // Generate explanation for a problem
-router.post('/problem/:problemId/explanation', protect, async (req, res) => {
+router.post('/problem/:problemId/explanation', protect, aiLimiter, async (req, res) => {
   try {
     const { problemId } = req.params;
 
@@ -73,7 +83,7 @@ router.post('/problem/:problemId/explanation', protect, async (req, res) => {
 });
 
 // Generate guidance for user's code
-router.post('/problem/:problemId/guidance', protect, async (req, res) => {
+router.post('/problem/:problemId/guidance', protect, aiLimiter, async (req, res) => {
   try {
     const { problemId } = req.params;
     const { userCode } = req.body;
@@ -114,7 +124,7 @@ router.post('/problem/:problemId/guidance', protect, async (req, res) => {
 });
 
 // Generate detailed solution
-router.post('/problem/:problemId/solution', protect, async (req, res) => {
+router.post('/problem/:problemId/solution', protect, aiLimiter, async (req, res) => {
   try {
     const { problemId } = req.params;
 

@@ -4,6 +4,7 @@ import User from '../models/User.js';
 import { getRandomProblem } from '../utils/randomProblem.js';
 import { scheduleMatchTimeout, cancelMatchTimeout } from '../utils/matchTimeout.js';
 import { calculateMatchRatings } from '../utils/eloRating.js';
+import { resolveTestCases } from '../utils/testCaseFetcher.js';
 import { createNotification } from '../routes/notifications.js';
 
 // Matchmaking queue: { userId, socketId, rating, joinedAt }
@@ -101,9 +102,15 @@ const createMatch = async (player1, player2) => {
     // Schedule 30-minute timeout for auto-resolution
     scheduleMatchTimeout(match._id);
 
-    // Prepare match data (without hidden test cases)
+    // Prepare match data (resolve GitHub test cases if needed, strip hidden cases)
     const matchData = match.toObject();
-    matchData.problem.visibleTestCases = matchData.problem.testCases.filter(tc => !tc.isHidden);
+    if (!Array.isArray(matchData.problem.testCases) || matchData.problem.testCases.length === 0) {
+      await resolveTestCases(matchData.problem);
+    }
+    const visibleFromResolved = (matchData.problem.testCases || []).filter(tc => !tc.isHidden);
+    matchData.problem.visibleTestCases = visibleFromResolved.length > 0
+      ? visibleFromResolved
+      : (matchData.problem.visibleTestCases || []).filter(tc => !tc.isHidden);
     delete matchData.problem.testCases;
 
     return matchData;

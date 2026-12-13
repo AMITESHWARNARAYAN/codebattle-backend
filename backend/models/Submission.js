@@ -69,6 +69,8 @@ submissionSchema.index({ user: 1, status: 1 });
 submissionSchema.index({ problem: 1, status: 1 });
 submissionSchema.index({ problem: 1, status: 1, runtime: 1 });
 submissionSchema.index({ problem: 1, status: 1, memory: 1 });
+submissionSchema.index({ problem: 1, status: 1, language: 1, runtime: 1 });
+submissionSchema.index({ problem: 1, status: 1, language: 1, memory: 1 });
 
 const Submission = mongoose.model('Submission', submissionSchema);
 

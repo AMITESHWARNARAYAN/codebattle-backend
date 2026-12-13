@@ -432,7 +432,8 @@ router.post('/:id/submit', protect, async (req, res) => {
       code,
       problemData.testCases,
       language,
-      problemData.timeLimit / 1000
+      problemData.timeLimit / 1000,
+      problemData.metaData
     );
 
     // Determine status

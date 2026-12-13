@@ -35,12 +35,38 @@ console.log('='.repeat(50));
 const app = express();
 const httpServer = createServer(app);
 
-// CORS configuration
-console.log('CORS Origin: ALL (Accepting requests from anywhere)');
+// CORS configuration — explicit allowlist (FRONTEND_URL, ALLOWED_ORIGINS, local dev)
+const buildAllowedOrigins = () => {
+  const origins = new Set([
+    'http://localhost:5173',
+    'http://localhost:3000',
+    'http://127.0.0.1:5173',
+  ]);
+  const addList = (val) => {
+    if (!val) return;
+    String(val)
+      .split(',')
+      .map((s) => s.trim().replace(/\/+$/, ''))
+      .filter(Boolean)
+      .forEach((s) => origins.add(s));
+  };
+  addList(process.env.FRONTEND_URL);
+  addList(process.env.ALLOWED_ORIGINS);
+  return origins;
+};
+
+const allowedOrigins = buildAllowedOrigins();
+const corsOriginCheck = (origin, callback) => {
+  if (!origin) return callback(null, true); // Allow curl / server-to-server / health checks
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (allowedOrigins.has(normalized)) return callback(null, true);
+  return callback(new Error(`CORS blocked origin: ${origin}`));
+};
+console.log('CORS Allowed Origins:', Array.from(allowedOrigins));
 
 const io = new Server(httpServer, {
   cors: {
-    origin: (origin, callback) => callback(null, true), // Dynamically accept all origins
+    origin: corsOriginCheck,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     credentials: true
   }
@@ -86,13 +112,21 @@ io.on('connection', (socket) => {
   });
 });
 
-// Middleware
+// Security & Request Parsing Middleware
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 app.use(cors({
-  origin: (origin, callback) => callback(null, true), // Dynamically accept all origins
+  origin: corsOriginCheck,
   credentials: true
 }));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '256kb' }));
+app.use(express.urlencoded({ extended: true, limit: '256kb' }));
 
 // Connect to MongoDB
 const mongoUri = process.env.MONGODB_URI;
@@ -134,7 +168,6 @@ async function setupRoutes() {
   const { default: notificationRoutesModule } = await import('./routes/notifications.js');
   const { default: judgeRoutesModule } = await import('./routes/judge.js');
   const { default: verificationRoutesModule } = await import('./routes/verification.js');
-  const { default: testEmailRoutesModule } = await import('./routes/test-email.js');
   const { default: fairnessRoutesModule } = await import('./routes/fairness.js');
 
   // Setup WebSocket
@@ -143,8 +176,7 @@ async function setupRoutes() {
   // Routes
   app.use('/api/auth', authRoutesModule);
   app.use('/api/verification', verificationRoutesModule);
-  app.use('/api/test-email', testEmailRoutesModule);
-  app.use('/api/fairness', fairnessRoutesModule); // Test email endpoint
+  app.use('/api/fairness', fairnessRoutesModule);
   app.use('/api/problems', problemRoutesModule);
   app.use('/api/matches', matchRoutesModule);
   app.use('/api/users', userRoutesModule);
@@ -174,9 +206,14 @@ async function setupRoutes() {
   app.use('/api/virtual-contests', virtualContestRoutesModule);
 }
 
-// Health check
+// Health check (verifies MongoDB readiness)
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'Server is running' });
+  const dbReady = mongoose.connection.readyState === 1;
+  res.status(dbReady ? 200 : 503).json({
+    status: dbReady ? 'Server is running' : 'Database unavailable',
+    dbConnected: dbReady,
+    uptimeSeconds: Math.round(process.uptime()),
+  });
 });
 
 // Error handling middleware

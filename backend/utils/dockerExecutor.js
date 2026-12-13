@@ -93,29 +93,31 @@ function execInPool(code, language, timeLimit) {
 
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const name = pool.name;
-    const memCheck = `; echo -n "${MEM_SEP}"; if [ -f /sys/fs/cgroup/memory.peak ]; then cat /sys/fs/cgroup/memory.peak; else echo -n "0"; fi`;
+    const runDir = `/tmp/run_${id}`;
     const shell = (language === 'java' || language === 'go' || language === 'rust') ? 'sh' : 'bash';
 
     const memPart = `echo -n "${MEM_SEP}"; if [ -f /sys/fs/cgroup/memory.peak ]; then cat /sys/fs/cgroup/memory.peak; elif [ -f /sys/fs/cgroup/memory/memory.max_usage_in_bytes ]; then cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes; elif [ -f /sys/fs/cgroup/memory.max_usage_in_bytes ]; then cat /sys/fs/cgroup/memory.max_usage_in_bytes; else echo -n "0"; fi`;
+    const prelude = `mkdir -p "${runDir}" && chmod 700 "${runDir}" && cd "${runDir}" && trap 'rm -rf "${runDir}"' EXIT`;
+    const runEnv = `env -i PATH="$PATH" HOME="${runDir}"`;
     let cmd;
     switch (language) {
       case 'cpp':
-        cmd = `cat > /tmp/${id}.cpp && g++ -O0 -std=c++17 -o /tmp/${id} /tmp/${id}.cpp && { timeout ${timeLimit} /tmp/${id}; _X=$?; } || _X=$?; ${memPart}; rm -f /tmp/${id}.cpp /tmp/${id}; exit $_X`;
+        cmd = `${prelude} && cat > sol.cpp && g++ -O0 -std=c++17 -o sol sol.cpp && { ${runEnv} timeout ${timeLimit} ./sol; _X=$?; } || _X=$?; ${memPart}; exit $_X`;
         break;
       case 'python':
-        cmd = `{ cat > /tmp/${id}.py && timeout ${timeLimit} python3 /tmp/${id}.py; _X=$?; } || _X=$?; ${memPart}; rm -f /tmp/${id}.py; exit $_X`;
+        cmd = `${prelude} && { cat > sol.py && ${runEnv} timeout ${timeLimit} python3 sol.py; _X=$?; } || _X=$?; ${memPart}; exit $_X`;
         break;
       case 'java':
-        cmd = `mkdir -p /tmp/${id} && cat > /tmp/${id}/Main.java && { javac -d /tmp/${id} /tmp/${id}/Main.java 2>&1 && timeout ${timeLimit} java -cp /tmp/${id} Main; _X=$?; } || _X=$?; ${memPart}; rm -rf /tmp/${id}; exit $_X`;
+        cmd = `${prelude} && cat > Main.java && { javac -d . Main.java 2>&1 && ${runEnv} timeout ${timeLimit} java -cp . Main; _X=$?; } || _X=$?; ${memPart}; exit $_X`;
         break;
       case 'javascript':
-        cmd = `{ cat > /tmp/${id}.js && timeout ${timeLimit} node /tmp/${id}.js; _X=$?; } || _X=$?; ${memPart}; rm -f /tmp/${id}.js; exit $_X`;
+        cmd = `${prelude} && { cat > sol.js && ${runEnv} timeout ${timeLimit} node sol.js; _X=$?; } || _X=$?; ${memPart}; exit $_X`;
         break;
       case 'go':
-        cmd = `{ cat > /tmp/${id}.go && timeout ${timeLimit} go run /tmp/${id}.go; _X=$?; } || _X=$?; ${memPart}; rm -f /tmp/${id}.go; exit $_X`;
+        cmd = `${prelude} && { cat > sol.go && ${runEnv} timeout ${timeLimit} go run sol.go; _X=$?; } || _X=$?; ${memPart}; exit $_X`;
         break;
       case 'rust':
-        cmd = `cat > /tmp/${id}.rs && rustc -C opt-level=3 -o /tmp/${id} /tmp/${id}.rs && { timeout ${timeLimit} /tmp/${id}; _X=$?; } || _X=$?; ${memPart}; rm -f /tmp/${id}.rs /tmp/${id}; exit $_X`;
+        cmd = `${prelude} && cat > sol.rs && rustc -C opt-level=3 -o sol sol.rs && { ${runEnv} timeout ${timeLimit} ./sol; _X=$?; } || _X=$?; ${memPart}; exit $_X`;
         break;
       default: resolve(null); return;
     }
